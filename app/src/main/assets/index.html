@@ -1,0 +1,190 @@
+<!DOCTYPE html>
+<html lang="bn">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Voice Timeline</title>
+<style>
+  *{box-sizing:border-box;font-family:system-ui,-apple-system,"Noto Sans Bengali",sans-serif}
+  body{margin:0;background:#f0fdfa;color:#134e4a;padding:16px}
+  h1{font-size:24px;margin:4px 0 2px}
+  .sub{color:#0f766e;margin:0 0 16px;font-size:14px}
+  label{font-weight:700;display:block;margin:14px 0 6px}
+  input[type=file],textarea{width:100%;padding:12px;border:2px solid #99f6e4;border-radius:12px;background:#fff;font-size:16px}
+  textarea{min-height:150px;resize:vertical}
+  .formats{display:flex;gap:8px}
+  .formats button{flex:1;padding:12px;border-radius:12px;border:2px solid #0f766e;background:#fff;color:#0f766e;font-weight:800;font-size:16px}
+  .formats button.on{background:#0f766e;color:#fff}
+  #convert{width:100%;margin-top:18px;padding:16px;border:0;border-radius:14px;background:#0f766e;color:#fff;font-size:18px;font-weight:800}
+  #download{width:100%;margin-top:10px;padding:16px;border:0;border-radius:14px;background:#134e4a;color:#fff;font-size:18px;font-weight:800;display:none}
+  #status{margin-top:12px;font-size:15px;min-height:22px}
+  pre{background:#042f2e;color:#ccfbf1;padding:12px;border-radius:12px;overflow:auto;max-height:300px;font-size:12px;display:none;white-space:pre-wrap;word-break:break-word}
+  .hint{font-size:13px;color:#115e59}
+</style>
+</head>
+<body>
+<h1>Voice Timeline</h1>
+<p class="sub">ভয়েস + স্ক্রিপ্ট দিলেই JSON / SRT / টেক্সট ফাইল</p>
+
+<label>১. ভয়েস ফাইল বেছে নাও (MP3 / WAV / M4A)</label>
+<input id="audio" type="file" accept="audio/*,.mp3,.wav,.m4a">
+
+<label>২. স্ক্রিপ্টটা এখানে বসাও</label>
+<textarea id="script" placeholder="এখানে পুরো স্ক্রিপ্টটা পেস্ট করো..."></textarea>
+<p class="hint">[calmly]-এর মতো ট্যাগ থাকলে নিজে থেকে বাদ যাবে।</p>
+
+<label>৩. কোন ফাইল চাও?</label>
+<div class="formats">
+  <button data-fmt="json" class="on">JSON</button>
+  <button data-fmt="srt">SRT</button>
+  <button data-fmt="txt">TXT</button>
+</div>
+
+<button id="convert">কনভার্ট করো</button>
+<button id="download">ডাউনলোড করো</button>
+<div id="status"></div>
+<pre id="preview"></pre>
+
+<script>
+"use strict";
+let fmt = "json", output = null, outputName = "", outputMime = "application/json";
+const $ = id => document.getElementById(id);
+document.querySelectorAll(".formats button").forEach(b => {
+  b.onclick = () => {
+    document.querySelectorAll(".formats button").forEach(x => x.classList.remove("on"));
+    b.classList.add("on"); fmt = b.dataset.fmt;
+  };
+});
+function status(t){ $("status").textContent = t; }
+window.onSaved = n => status("✅ ডাউনলোড হয়েছে: " + n + " (Downloads ফোল্ডারে দেখো)");
+window.onSaveError = e => status("❌ সেভ হয়নি: " + e);
+
+function cleanScript(s){
+  return s.replace(/\[[^\]]*\]/g, " ").replace(/\s+/g, " ").trim();
+}
+
+// Speech intervals via RMS energy; threshold -35 dB, min silence 0.35s
+function speechIntervals(buffer){
+  const ch = buffer.getChannelData(0), sr = buffer.sampleRate;
+  const win = Math.floor(sr * 0.02); // 20ms windows
+  const thresh = Math.pow(10, -35 / 20); // RMS amplitude for -35dB
+  const loud = [];
+  for (let i = 0; i < ch.length; i += win){
+    let sum = 0; const end = Math.min(i + win, ch.length);
+    for (let j = i; j < end; j++) sum += ch[j] * ch[j];
+    loud.push(Math.sqrt(sum / (end - i)) > thresh);
+  }
+  const minSil = Math.round(0.35 / 0.02);
+  // fill short silences
+  let run = 0;
+  for (let i = 0; i < loud.length; i++){
+    if (!loud[i]){ run++; }
+    else { if (run > 0 && run < minSil) for (let k = i - run; k < i; k++) loud[k] = true; run = 0; }
+  }
+  const intervals = []; let start = -1;
+  for (let i = 0; i < loud.length; i++){
+    if (loud[i] && start < 0) start = i;
+    if (!loud[i] && start >= 0){ intervals.push([start * 0.02, i * 0.02]); start = -1; }
+  }
+  if (start >= 0) intervals.push([start * 0.02, buffer.duration]);
+  return intervals.length ? intervals : [[0, buffer.duration]];
+}
+
+// Distribute words across speech time, weighted by word length
+function timeWords(words, intervals){
+  const totalSpeech = intervals.reduce((a, iv) => a + (iv[1] - iv[0]), 0);
+  const weights = words.map(w => Math.max(w.length, 1));
+  const totalW = weights.reduce((a, b) => a + b, 0);
+  const timed = []; let cursor = 0; // seconds of speech consumed
+  const atSpeech = t => { // speech-time -> real time
+    let acc = 0;
+    for (const [s, e] of intervals){
+      if (t <= acc + (e - s)) return s + (t - acc);
+      acc += e - s;
+    }
+    return intervals[intervals.length - 1][1];
+  };
+  words.forEach((w, i) => {
+    const dur = totalSpeech * weights[i] / totalW;
+    timed.push({ text: w, start: atSpeech(cursor), end: atSpeech(cursor + dur) });
+    cursor += dur;
+  });
+  return timed;
+}
+const r2 = n => Math.round(n * 100) / 100;
+
+function buildJSON(timed, text, duration){
+  const words = [];
+  timed.forEach((w, i) => {
+    words.push({ text: w.text, start_time: r2(w.start), end_time: r2(w.end) });
+    if (i < timed.length - 1)
+      words.push({ text: " ", start_time: r2(w.end), end_time: r2(timed[i + 1].start) });
+  });
+  return JSON.stringify({
+    language_code: "ben",
+    segments: [{
+      text: text, start_time: 0, end_time: r2(duration),
+      speaker: { id: "speaker_0", name: "Speaker 0" },
+      words: words
+    }]
+  }, null, 2);
+}
+function srtTime(t){
+  const ms = Math.round(t * 1000);
+  const h = String(Math.floor(ms / 3600000)).padStart(2, "0");
+  const m = String(Math.floor(ms % 3600000 / 60000)).padStart(2, "0");
+  const s = String(Math.floor(ms % 60000 / 1000)).padStart(2, "0");
+  return h + ":" + m + ":" + s + "," + String(ms % 1000).padStart(3, "0");
+}
+function buildSRT(timed){
+  const cues = []; let cur = [];
+  timed.forEach(w => {
+    cur.push(w);
+    if (cur.length >= 9 || /[।.!?]$/.test(w.text)){ cues.push(cur); cur = []; }
+  });
+  if (cur.length) cues.push(cur);
+  return cues.map((c, i) =>
+    (i + 1) + "\n" + srtTime(c[0].start) + " --> " + srtTime(c[c.length - 1].end) +
+    "\n" + c.map(w => w.text).join(" ") + "\n").join("\n");
+}
+
+$("convert").onclick = async () => {
+  const file = $("audio").files[0];
+  const text = cleanScript($("script").value);
+  if (!file){ status("আগে ভয়েস ফাইলটা বেছে নাও।"); return; }
+  if (!text){ status("স্ক্রিপ্টটা বসাও — স্ক্রিপ্ট ছাড়া লেখা মেলানো যাবে না।"); return; }
+  status("কনভার্ট হচ্ছে...");
+  try {
+    const buf = await file.arrayBuffer();
+    const ctx = new (window.AudioContext || window.webkitAudioContext)();
+    const audio = await ctx.decodeAudioData(buf);
+    const words = text.split(" ");
+    const timed = timeWords(words, speechIntervals(audio));
+    const base = file.name.replace(/\.[^.]+$/, "");
+    if (fmt === "json"){ output = buildJSON(timed, text, audio.duration); outputName = base + "_transcript.json"; outputMime = "application/json"; }
+    else if (fmt === "srt"){ output = buildSRT(timed); outputName = base + ".srt"; outputMime = "application/x-subrip"; }
+    else { output = text; outputName = base + ".txt"; outputMime = "text/plain"; }
+    const mins = Math.floor(audio.duration / 60), secs = Math.round(audio.duration % 60);
+    status("হয়ে গেছে! ভয়েস " + mins + " মিনিট " + secs + " সেকেন্ড, শব্দ " + words.length + "টা। এবার ডাউনলোড চাপো।");
+    $("preview").style.display = "block";
+    $("preview").textContent = output.slice(0, 3000);
+    $("download").style.display = "block";
+    $("download").textContent = "ডাউনলোড করো (" + outputName + ")";
+  } catch (e) {
+    status("❌ হয়নি: " + e.message + " — অন্য ভয়েস ফাইল দিয়ে চেষ্টা করো।");
+  }
+};
+
+$("download").onclick = () => {
+  if (!output) return;
+  if (window.AndroidSave && AndroidSave.saveFile){
+    AndroidSave.saveFile(outputName, outputMime, output);
+  } else { // plain browser fallback
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([output], { type: outputMime }));
+    a.download = outputName; a.click();
+  }
+};
+</script>
+</body>
+</html>
