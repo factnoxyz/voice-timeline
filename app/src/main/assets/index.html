@@ -6,24 +6,38 @@
 <title>Voice Timeline</title>
 <style>
   *{box-sizing:border-box;font-family:system-ui,-apple-system,"Noto Sans Bengali",sans-serif}
-  body{margin:0;background:#f0fdfa;color:#134e4a;padding:calc(env(safe-area-inset-top,0px) + 28px) 16px 16px}
+  :root{--bg:#f0fdfa;--fg:#134e4a;--acc:#0f766e;--accfg:#fff;--card:#fff;--border:#99f6e4;--sub:#0f766e}
+  body[data-theme="dark"]{--bg:#0f172a;--fg:#e2e8f0;--acc:#22c55e;--accfg:#052e16;--card:#1e293b;--border:#334155;--sub:#94a3b8}
+  body[data-theme="purple"]{--bg:linear-gradient(160deg,#7c3aed,#db2777);--fg:#fff;--acc:#fff;--accfg:#7c3aed;--card:rgba(255,255,255,.16);--border:rgba(255,255,255,.45);--sub:#f5d0fe}
+  body{margin:0;background:var(--bg);color:var(--fg);padding:calc(env(safe-area-inset-top,0px) + 28px) 16px 16px;min-height:100vh}
+  .top{display:flex;justify-content:space-between;align-items:flex-start}
+  #settingsBtn{background:var(--card);color:var(--fg);border:2px solid var(--border);border-radius:12px;padding:10px 14px;font-size:16px;font-weight:700}
+  #settingsPanel{display:none;background:var(--card);border:2px solid var(--border);border-radius:14px;padding:14px;margin:10px 0}
+  #settingsPanel button{display:block;width:100%;text-align:left;margin:6px 0;padding:12px;border-radius:10px;border:2px solid var(--border);background:transparent;color:var(--fg);font-size:16px;font-weight:700}
+  #settingsPanel button.on{border-color:var(--acc);outline:2px solid var(--acc)}
   h1{font-size:24px;margin:4px 0 2px}
-  .sub{color:#0f766e;margin:0 0 16px;font-size:14px}
+  .sub{color:var(--sub);margin:0 0 16px;font-size:14px}
   label{font-weight:700;display:block;margin:14px 0 6px}
-  input[type=file],textarea{width:100%;padding:12px;border:2px solid #99f6e4;border-radius:12px;background:#fff;font-size:16px}
+  input[type=file],textarea{width:100%;padding:12px;border:2px solid var(--border);border-radius:12px;background:var(--card);color:var(--fg);font-size:16px}
   textarea{min-height:150px;resize:vertical}
   .formats{display:flex;gap:8px}
-  .formats button{flex:1;padding:12px;border-radius:12px;border:2px solid #0f766e;background:#fff;color:#0f766e;font-weight:800;font-size:16px}
-  .formats button.on{background:#0f766e;color:#fff}
-  #convert{width:100%;margin-top:18px;padding:16px;border:0;border-radius:14px;background:#0f766e;color:#fff;font-size:18px;font-weight:800}
-  #download{width:100%;margin-top:10px;padding:16px;border:0;border-radius:14px;background:#134e4a;color:#fff;font-size:18px;font-weight:800;display:none}
+  .formats button{flex:1;padding:12px;border-radius:12px;border:2px solid var(--acc);background:var(--card);color:var(--fg);font-weight:800;font-size:16px}
+  .formats button.on{background:var(--acc);color:var(--accfg)}
+  #convert{width:100%;margin-top:18px;padding:16px;border:0;border-radius:14px;background:var(--acc);color:var(--accfg);font-size:18px;font-weight:800}
+  #download{width:100%;margin-top:10px;padding:16px;border:0;border-radius:14px;background:var(--fg);color:var(--bg);font-size:18px;font-weight:800;display:none}
   #status{margin-top:12px;font-size:15px;min-height:22px}
   pre{background:#042f2e;color:#ccfbf1;padding:12px;border-radius:12px;overflow:auto;max-height:300px;font-size:12px;display:none;white-space:pre-wrap;word-break:break-word}
-  .hint{font-size:13px;color:#115e59}
+  .hint{font-size:13px;color:var(--sub)}
 </style>
 </head>
 <body>
-<h1>Voice Timeline</h1>
+<div class="top"><div><h1>Voice Timeline</h1></div><button id="settingsBtn">⚙️ সেটিংস</button></div>
+<div id="settingsPanel">
+  <b>থিম বেছে নাও</b>
+  <button data-theme="light">১. সাদা-সবুজ পরিষ্কার</button>
+  <button data-theme="dark">২. ডার্ক প্রিমিয়াম</button>
+  <button data-theme="purple">৩. বেগুনি গ্রেডিয়েন্ট</button>
+</div>
 <p class="sub">ভয়েস + স্ক্রিপ্ট দিলেই JSON / SRT / টেক্সট ফাইল</p>
 
 <label>১. ভয়েস ফাইল বেছে নাও (MP3 / WAV / M4A)</label>
@@ -55,6 +69,12 @@ document.querySelectorAll(".formats button").forEach(b => {
     b.classList.add("on"); fmt = b.dataset.fmt;
   };
 });
+// Theme settings
+function setTheme(t){ document.body.dataset.theme=t; try{localStorage.setItem("vt-theme",t);}catch(e){}
+  document.querySelectorAll("#settingsPanel button").forEach(b=>b.classList.toggle("on",b.dataset.theme===t)); }
+setTheme((function(){try{return localStorage.getItem("vt-theme")||"light";}catch(e){return "light";}})());
+$("settingsBtn").onclick=()=>{ const p=$("settingsPanel"); p.style.display=p.style.display==="block"?"none":"block"; };
+document.querySelectorAll("#settingsPanel button").forEach(b=>b.onclick=()=>setTheme(b.dataset.theme));
 function status(t){ $("status").textContent = t; }
 window.onSaved = n => status("✅ ডাউনলোড হয়েছে: " + n + " (Downloads ফোল্ডারে দেখো)");
 window.onSaveError = e => status("❌ সেভ হয়নি: " + e);
